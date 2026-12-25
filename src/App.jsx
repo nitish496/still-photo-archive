@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import useFetchPhotos from "./hooks/useFetchPhotos.js";
 
 const STORAGE_KEY = "still_gallery_favourites";
 
+function parseFavourites(json) {
+  try {
+    const saved = JSON.parse(json || "[]");
+    return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 function readSavedFavourites() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-    return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
+    return parseFavourites(localStorage.getItem(STORAGE_KEY));
   } catch {
     return [];
   }
@@ -20,6 +28,8 @@ function favouritesReducer(favourites, action) {
         ? favourites.filter((id) => id !== action.id)
         : [...favourites, action.id];
     }
+    case "replace":
+      return action.favourites;
     default:
       return favourites;
   }
@@ -77,23 +87,27 @@ function Header() {
 function PhotoCard({ photo, displayNumber, isFavourite, onToggleFavourite }) {
   const imageUrl = `https://picsum.photos/id/${encodeURIComponent(photo.id)}/600/750`;
 
-  function useOriginalImage(event) {
-    if (event.currentTarget.dataset.fallback !== "true" && photo.download_url) {
-      event.currentTarget.dataset.fallback = "true";
-      event.currentTarget.src = photo.download_url;
-    }
-  }
+  // Try the cropped image, then the original, then show a message in its place.
+  const sources = [imageUrl, photo.download_url].filter(Boolean);
+  const [sourceIndex, setSourceIndex] = useState(0);
+  const numberId = `photo-number-${photo.id}`;
 
   return (
     <article className="group">
       <div className="relative aspect-[4/5] overflow-hidden rounded-[10px] border border-subtle/70 bg-[#ECEAE3]">
-        <img
-          className="photo-image h-full w-full object-cover"
-          src={imageUrl}
-          alt={`Photograph by ${photo.author}`}
-          loading="lazy"
-          onError={useOriginalImage}
-        />
+        {sourceIndex < sources.length ? (
+          <img
+            className="photo-image h-full w-full object-cover"
+            src={sources[sourceIndex]}
+            alt={`Photograph by ${photo.author}`}
+            loading="lazy"
+            onError={() => setSourceIndex((index) => index + 1)}
+          />
+        ) : (
+          <p className="grid h-full place-items-center px-4 text-center text-sm text-stone">
+            Photograph unavailable
+          </p>
+        )}
         <button
           type="button"
           className={`heart-button absolute right-3 top-3 grid h-11 w-11 place-items-center rounded-full shadow-sm backdrop-blur-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta ${
@@ -103,6 +117,7 @@ function PhotoCard({ photo, displayNumber, isFavourite, onToggleFavourite }) {
           }`}
           onClick={() => onToggleFavourite(photo.id)}
           aria-label={`${isFavourite ? "Remove" : "Add"} ${photo.author}'s photograph ${isFavourite ? "from" : "to"} favourites`}
+          aria-describedby={numberId}
           aria-pressed={isFavourite}
         >
           <HeartIcon filled={isFavourite} />
@@ -110,7 +125,7 @@ function PhotoCard({ photo, displayNumber, isFavourite, onToggleFavourite }) {
       </div>
       <div className="mt-3 flex items-baseline justify-between gap-2 px-0.5">
         <h2 className="truncate text-sm font-medium text-charcoal">{photo.author}</h2>
-        <span className="font-mono text-[11px] text-stone/80">#{displayNumber}</span>
+        <span id={numberId} className="font-mono text-[11px] text-stone/80">#{displayNumber}</span>
       </div>
     </article>
   );
@@ -125,12 +140,34 @@ function LoadingState() {
   );
 }
 
-function ErrorState({ message }) {
+function ErrorState({ message, onRetry }) {
   return (
     <div className="mx-auto max-w-md px-4 py-20 text-center" role="alert">
       <h2 className="text-lg font-medium text-charcoal">We couldn't load the photographs.</h2>
       <p className="mt-2 text-sm leading-relaxed text-stone">{message}</p>
-      <p className="mt-3 text-xs text-stone">Refresh the page to try again.</p>
+      <button
+        className="mt-5 text-sm font-medium text-terracotta underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta"
+        onClick={onRetry}
+        type="button"
+      >
+        Try again
+      </button>
+    </div>
+  );
+}
+
+function EmptyArchiveState({ onRetry }) {
+  return (
+    <div className="mx-auto max-w-sm px-4 py-20 text-center">
+      <h2 className="font-serif text-2xl sm:text-3xl">No photographs yet</h2>
+      <p className="mt-2 text-sm text-stone">The photo service returned an empty collection.</p>
+      <button
+        className="mt-5 text-sm font-medium text-terracotta underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta"
+        onClick={onRetry}
+        type="button"
+      >
+        Try again
+      </button>
     </div>
   );
 }
@@ -152,13 +189,15 @@ function EmptySearchState({ onClear }) {
 }
 
 export default function App() {
-  const { photos, loading, error } = useFetchPhotos();
+  const { photos, loading, error, retry } = useFetchPhotos();
   const [favourites, dispatch] = useReducer(
     favouritesReducer,
     undefined,
     readSavedFavourites,
   );
   const [searchQuery, setSearchQuery] = useState("");
+  const searchRef = useRef(null);
+  const galleryRef = useRef(null);
 
   useEffect(() => {
     try {
@@ -168,13 +207,31 @@ export default function App() {
     }
   }, [favourites]);
 
+  // Pick up changes made in another tab, so saving here does not undo them.
+  useEffect(() => {
+    function handleStorage(event) {
+      if (event.key === STORAGE_KEY || event.key === null) {
+        dispatch({ type: "replace", favourites: parseFavourites(event.newValue) });
+      }
+    }
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, []);
+
   const handleSearchChange = useCallback((event) => {
     setSearchQuery(event.target.value);
   }, []);
 
   const handleClearSearch = useCallback(() => {
     setSearchQuery("");
+    // The button that was pressed disappears, so move focus somewhere useful.
+    searchRef.current?.focus();
   }, []);
+
+  const handleRetry = useCallback(() => {
+    galleryRef.current?.focus();
+    retry();
+  }, [retry]);
 
   const handleToggleFavourite = useCallback((id) => {
     dispatch({ type: "toggle", id });
@@ -203,12 +260,16 @@ export default function App() {
           className="flex flex-col justify-between gap-4 border-b border-subtle/80 pb-7 sm:flex-row sm:items-center sm:pb-9"
           aria-label="Search photographs"
         >
-          <label className="relative block w-full sm:max-w-md">
-            <span className="sr-only">Search by photographer</span>
+          <div className="relative w-full sm:max-w-md">
+            <label className="sr-only" htmlFor="photographer-search">
+              Search by photographer
+            </label>
             <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-stone">
               <SearchIcon />
             </span>
             <input
+              ref={searchRef}
+              id="photographer-search"
               className="w-full rounded-md border border-subtle bg-white py-3 pl-10 pr-16 text-sm text-charcoal placeholder:text-stone/70 focus:border-terracotta focus:outline-none focus:ring-1 focus:ring-terracotta/40"
               type="search"
               value={searchQuery}
@@ -226,18 +287,24 @@ export default function App() {
                 Clear
               </button>
             )}
-          </label>
-          {!loading && !error && (
-            <p className="text-xs font-medium uppercase tracking-wider text-stone" aria-live="polite">
-              {filteredPhotos.length} {filteredPhotos.length === 1 ? "photograph" : "photographs"}
-            </p>
-          )}
+          </div>
+          <p className="text-xs font-medium uppercase tracking-wider text-stone" aria-live="polite">
+            {!loading &&
+              !error &&
+              `${filteredPhotos.length} ${filteredPhotos.length === 1 ? "photograph" : "photographs"}`}
+          </p>
         </section>
 
-        <section className="pt-8 sm:pt-10" aria-label="Photo gallery">
+        <section
+          ref={galleryRef}
+          className="pt-8 focus:outline-none sm:pt-10"
+          aria-label="Photo gallery"
+          tabIndex={-1}
+        >
           {loading && <LoadingState />}
-          {!loading && error && <ErrorState message={error} />}
-          {!loading && !error && filteredPhotos.length === 0 && (
+          {!loading && error && <ErrorState message={error} onRetry={handleRetry} />}
+          {!loading && !error && photos.length === 0 && <EmptyArchiveState onRetry={handleRetry} />}
+          {!loading && !error && photos.length > 0 && filteredPhotos.length === 0 && (
             <EmptySearchState onClear={handleClearSearch} />
           )}
           {!loading && !error && filteredPhotos.length > 0 && (
