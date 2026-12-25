@@ -1,25 +1,29 @@
 # STILL Photo Archive
 
-A React photo gallery assignment built with Vite and Tailwind CSS. It fetches 30 photographs from the Picsum Photos API, filters by the returned author name, and saves favourites in the browser. Gallery positions are labeled 1–30; photographer credits stay exactly as provided by Picsum.
+**Browse 30 photographs. Filter by photographer. Keep your favourites.**
 
-## Start the app on macOS
+STILL is a gallery assignment built with React, Vite, and Tailwind CSS. It loads photographs from Picsum, preserves the supplied photographer credits, and saves favourites in the browser.
 
-Double-click `Start Still.command`. It starts the local Vite server and opens the app in your browser at `http://127.0.0.1:5173/`. Keep the Terminal window open while using the app; closing it stops the local server. Do not open `index.html` directly from Finder, because this app needs Vite to serve its React modules and styles.
+`React` · `Vite` · `Tailwind CSS` · `Picsum Photos`
 
-If the browser shows a Vite error after dependencies have been changed, stop the previous server with Control+C in its Terminal window, then double-click `Start Still.command` again. The server uses a fixed local address so the app does not silently move to another port.
+| Browse | Filter | Save |
+| --- | --- | --- |
+| Explore the numbered gallery. | Narrow the view by the returned author name. | Keep a local favourites collection. |
 
-## Start from Terminal
+## Run it
+
+Double-click [Start Still.command](Start%20Still.command) on macOS or run these commands from the repository root.
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 
-## Build and test
+Open the address from Vite. The gallery fetches photos from Picsum, so it needs an internet connection for the live gallery. Tests use controlled data.
 
 ```sh
 npm run build
 npm test
 ```
 
-The gallery uses the assignment's Picsum endpoint: `https://picsum.photos/v2/list?limit=30`.
+[MIT](LICENSE) covers the application code. Photographs retain their respective rights. See [license scope](LICENSE-SCOPE.md).
