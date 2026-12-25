@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,7 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import App from "./App.jsx";
-import useFetchPhotos from "./hooks/useFetchPhotos.js";
+import useFetchPhotos, { REQUEST_TIMEOUT_MS } from "./hooks/useFetchPhotos.js";
 
 const samplePhotos = [
   {
@@ -82,6 +83,44 @@ describe("useFetchPhotos", () => {
     expect(result.current.photos).toEqual([]);
     expect(result.current.error).toContain("couldn't load the photographs");
   });
+
+  it("gives up with an error when the photo service never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", vi.fn((_url, { signal }) => new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason));
+      })));
+      const { result } = renderHook(() => useFetchPhotos());
+      await act(() => vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS));
+
+      expect(result.current.loading).toBe(false);
+      expect(result.current.error).toContain("couldn't load the photographs");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores an older response that arrives after a retry", async () => {
+    const respond = [];
+    vi.stubGlobal("fetch", vi.fn(() => new Promise((resolve) => respond.push(resolve))));
+    const { result } = renderHook(() => useFetchPhotos());
+    act(() => result.current.retry());
+    expect(respond).toHaveLength(2);
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+
+    await act(async () => respond[1]({ ok: true, json: async () => samplePhotos }));
+    await act(async () => respond[0]({ ok: true, json: async () => [] }));
+
+    expect(result.current.photos).toEqual(samplePhotos);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("skips records that have no usable id or author", async () => {
+    mockPhotosResponse([null, { id: "9" }, samplePhotos[0]]);
+    const { result } = renderHook(() => useFetchPhotos());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.photos).toEqual([samplePhotos[0]]);
+  });
 });
 
 describe("photo gallery", () => {
@@ -147,5 +186,59 @@ describe("photo gallery", () => {
         name: "Add Alice Rivera's photograph to favourites",
       }).getAttribute("aria-pressed"),
     ).toBe("false");
+  });
+
+  it("recovers from a failed request with the Try again button", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    render(<App />);
+    const retryButton = await screen.findByRole("button", { name: "Try again" });
+
+    mockPhotosResponse();
+    fireEvent.click(retryButton);
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Photo gallery" }));
+    expect(await screen.findAllByRole("article")).toHaveLength(samplePhotos.length);
+    expect(screen.queryByRole("alert")).toBe(null);
+  });
+
+  it("does not blame the search when the collection itself is empty", async () => {
+    mockPhotosResponse([]);
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "No photographs yet" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear search" })).toBe(null);
+  });
+
+  it("tries the original image, then shows a message when that fails too", async () => {
+    render(<App />);
+    const image = await screen.findByRole("img", { name: "Photograph by Alice Rivera" });
+    fireEvent.error(image);
+    expect(image.getAttribute("src")).toBe(samplePhotos[0].download_url);
+    fireEvent.error(image);
+    expect(screen.queryByRole("img", { name: "Photograph by Alice Rivera" })).toBe(null);
+    expect(screen.getByText("Photograph unavailable")).toBeTruthy();
+  });
+
+  it("keeps the search field's name while typing and focuses it after clearing", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Alice Rivera" });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nobody" } });
+
+    const search = screen.getByRole("searchbox", { name: "Search by photographer" });
+    fireEvent.click(screen.getAllByRole("button", { name: "Clear search" })[1]);
+    expect(document.activeElement).toBe(search);
+  });
+
+  it("picks up favourites changed in another tab", async () => {
+    render(<App />);
+    await screen.findByRole("heading", { name: "Alice Rivera" });
+    fireEvent(
+      window,
+      new StorageEvent("storage", { key: "still_gallery_favourites", newValue: '["2"]' }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add Alice Rivera's photograph to favourites" }),
+    );
+    await waitFor(() => {
+      expect(localStorage.getItem("still_gallery_favourites")).toBe('["2","1"]');
+    });
   });
 });
