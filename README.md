@@ -12,14 +12,14 @@ STILL is a gallery assignment built with React, Vite, and Tailwind CSS. It loads
 
 ## Run it
 
-Double-click [Start Still.command](Start%20Still.command) on macOS or run these commands from the repository root.
+Double-click [Start Still.command](Start%20Still.command) on macOS or run these commands from the repository root. You need [Node.js](https://nodejs.org) 22.22.2 or newer in the 22 series, 24.15 or newer in the 24 series, or 26 and later. The launcher installs the dependencies when needed.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the address from Vite. The gallery fetches photos from Picsum, so it needs an internet connection for the live gallery. Tests use controlled data.
+Open the address from Vite. The gallery fetches photos from Picsum, so it needs an internet connection for the live gallery. If the photo service fails or takes longer than 15 seconds, the page shows an error with a **Try again** button. Tests use controlled data.
 
 ```sh
 npm run build
